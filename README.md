@@ -1,36 +1,68 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# LedgerFlow — Smart Invoice & Receipt Auto-Accountant
 
-## Getting Started
+A full-stack financial document processing and double-entry bookkeeping application built with **Next.js (TypeScript)**, **Prisma**, **PostgreSQL**, and **Gemini multimodal structured output** (`@google/genai`).
 
-First, run the development server:
+Instead of blindly trusting LLM output, LedgerFlow pairs AI extraction with a **deterministic verification layer** (`decimal.js` arithmetic reconciliation, SHA-256 + fuzzy deduplication, vendor category memory) and routes exceptions to a **Split-Pane Human-in-the-Loop Reviewer** before posting **immutable, balanced double-entry journal entries**.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Next.js Responsive UI] -->|Upload PNG/JPG/WEBP/PDF| API[Upload API Route]
+    API -->|SHA-256 Check + 15MB Limit| Store[UUID Safe Storage]
+    Store --> Ext{DocumentExtractor}
+    Ext -->|GEMINI_API_KEY set| Gem[GeminiExtractor: gemini-helium]
+    Ext -->|Zero-key demo| Mock[MockExtractor]
+    Gem --> Val[Deterministic Validator + Fuzzy Dedupe]
+    Mock --> Val
+    Val -->|All checks pass| Ledger[Balanced Double-Entry Ledger]
+    Val -->|Flagged issues| Queue[Split-Pane Review Queue]
+    Queue -->|Edit & Approve| Ledger
+    Ledger --> Export[Currency-Grouped Dashboard + CSV/JSON]
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+---
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Key Engineering Decisions
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- **Zero Floating-Point Money Bugs:** Uses `decimal.js` in TypeScript and `NUMERIC(14, 2)` in PostgreSQL end-to-end.
+- **Deterministic Trust Gate:** Self-reported AI confidence is only a soft warning; `subtotal + tax + tip - discount == total` (`±0.02` tolerance), line-item math, ISO currency validity, and duplicate checks govern auto-posting.
+- **Immutable Double-Entry Bookkeeping:** Every posted `JournalEntry` guarantees `SUM(debit) == SUM(credit)` inside a PostgreSQL transaction and blocks edits once posted.
+- **Multi-Currency Integrity:** Dashboard metrics group strictly by currency (`USD`, `EUR`, etc.) rather than mixing currencies without FX rates.
+- **Zero-Key Reviewer Demo:** Works out of the box with `EXTRACTOR_PROVIDER=auto` (automatically using `MockExtractor` when `GEMINI_API_KEY` is blank).
+- **Security Hardening:** UUID storage keys with path-traversal protection, `15 MB` + MIME allowlist enforcement, and spreadsheet formula-injection escaping (`=`, `+`, `-`, `@`) on CSV exports.
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Quick Start (2 Minutes, No API Key Required)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. **Start PostgreSQL:**
+   ```powershell
+   docker compose up -d db
+   ```
+2. **Configure environment:**
+   Copy `.env.example` to `.env` (leave `GEMINI_API_KEY=""` for Mock mode, or add your Gemini API key for live extraction).
+3. **Install, migrate, and seed:**
+   ```powershell
+   npm install
+   npx prisma migrate dev
+   npx tsx prisma/seed.ts
+   ```
+4. **Run the app:**
+   ```powershell
+   npm run dev
+   ```
+   Open `http://localhost:3000`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+---
 
-## Deploy on Vercel
+## Testing & Evaluation
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```powershell
+npm test        # Vitest unit tests (validator, dedupe, ledger, CSV safety, extractors)
+npm run eval    # Run extraction + deterministic gate benchmark
+npm run lint    # ESLint checks
+npm run build   # TypeScript + Next.js production build
+```

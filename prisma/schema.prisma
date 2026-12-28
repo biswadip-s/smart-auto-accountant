@@ -1,0 +1,158 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DocumentStatus {
+  uploaded
+  processing
+  needs_review
+  approved
+  failed
+}
+
+enum DocType {
+  receipt
+  invoice
+}
+
+enum AccountType {
+  asset
+  liability
+  expense
+  equity
+  revenue
+}
+
+enum IssueSeverity {
+  warning
+  error
+}
+
+model Document {
+  id                  String         @id @default(uuid())
+  filename            String
+  mimeType            String
+  fileSizeBytes       Int
+  storageKey          String         @unique
+  sha256Hash          String         @unique
+  status              DocumentStatus @default(uploaded)
+  extractorProvider   String?
+  rawExtractionJson   Json?
+  confidenceScore     Decimal?       @db.Decimal(4, 3)
+  errorMessage        String?
+  createdAt           DateTime       @default(now())
+  processedAt         DateTime?
+
+  invoice             Invoice?
+
+  @@index([status, createdAt])
+}
+
+model Account {
+  id              String        @id @default(uuid())
+  code            String        @unique
+  name            String
+  type            AccountType
+  createdAt       DateTime      @default(now())
+
+  vendorsDefault  Vendor[]
+  invoices        Invoice[]
+  lineItems       LineItem[]
+  journalLines    JournalLine[]
+}
+
+model Vendor {
+  id               String   @id @default(uuid())
+  canonicalName    String   @unique
+  displayName      String
+  defaultAccountId String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  defaultAccount   Account?  @relation(fields: [defaultAccountId], references: [id])
+  invoices         Invoice[]
+}
+
+model Invoice {
+  id                String            @id @default(uuid())
+  documentId        String            @unique
+  docType           DocType           @default(receipt)
+  vendorNameRaw     String?
+  vendorId          String?
+  invoiceNumber     String?
+  issueDate         DateTime?         @db.Date
+  currency          String            @default("USD")
+  subtotal          Decimal           @default(0) @db.Decimal(14, 2)
+  discountAmount    Decimal           @default(0) @db.Decimal(14, 2)
+  taxAmount         Decimal           @default(0) @db.Decimal(14, 2)
+  tipAmount         Decimal           @default(0) @db.Decimal(14, 2)
+  totalAmount       Decimal           @default(0) @db.Decimal(14, 2)
+  paymentMethod     String?
+  categoryAccountId String?
+  reviewedByUser    Boolean           @default(false)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  document          Document          @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  vendor            Vendor?           @relation(fields: [vendorId], references: [id])
+  categoryAccount   Account?          @relation(fields: [categoryAccountId], references: [id])
+  lineItems         LineItem[]
+  issues            ValidationIssue[]
+  journalEntry      JournalEntry?
+
+  @@index([issueDate, currency])
+}
+
+model LineItem {
+  id          String   @id @default(uuid())
+  invoiceId   String
+  description String
+  quantity    Decimal  @default(1) @db.Decimal(14, 4)
+  unitPrice   Decimal  @default(0) @db.Decimal(14, 4)
+  lineTotal   Decimal  @default(0) @db.Decimal(14, 2)
+  taxAmount   Decimal  @default(0) @db.Decimal(14, 2)
+  accountId   String?
+
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  account     Account? @relation(fields: [accountId], references: [id])
+}
+
+model ValidationIssue {
+  id        String        @id @default(uuid())
+  invoiceId String
+  code      String
+  severity  IssueSeverity
+  message   String
+  resolved  Boolean       @default(false)
+  createdAt DateTime      @default(now())
+
+  invoice   Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+}
+
+model JournalEntry {
+  id          String        @id @default(uuid())
+  invoiceId   String        @unique
+  entryDate   DateTime      @db.Date
+  currency    String
+  description String
+  createdAt   DateTime      @default(now())
+
+  invoice     Invoice       @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  lines       JournalLine[]
+}
+
+model JournalLine {
+  id             String       @id @default(uuid())
+  journalEntryId String
+  accountId      String
+  debit          Decimal      @default(0) @db.Decimal(14, 2)
+  credit         Decimal      @default(0) @db.Decimal(14, 2)
+
+  journalEntry   JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  account        Account      @relation(fields: [accountId], references: [id])
+}
